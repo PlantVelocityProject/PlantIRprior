@@ -91,22 +91,13 @@ function matchedEvents() {
     && (!query||row.search.includes(query)));
 }
 
-function evidenceLink(row) {
-  const release = window.PlantIRReleases.catalogueRecord(state.view,row.code);
-  const evidence = window.PLANTIR_EVIDENCE?.[release?.key];
-  const available = evidence?.[row.gene_id];
-  if (!evidence?.dataset && (!Array.isArray(available) || !available.includes(row.intron_uid))) return '';
-  const params = new URLSearchParams({species:row.code,release:release.key,evidence:row.gene_id,intron:row.intron_uid});
-  return `<a class="table-action" href="#catalogue?${escapeHTML(params)}" aria-label="View evidence for ${escapeHTML(row.intron_id)}">View evidence</a>`;
-}
-
 function catalogueRow(row, showSpecies, mobile) {
   const species = showSpecies ? `<i class="latin-name">${escapeHTML(SPECIES[row.code]?.name || row.species)}</i>` : '';
   const coordinate = `<code class="coordinate">${escapeHTML(row.chromosome)}:${escapeHTML(row.start)}–${escapeHTML(row.end)}</code>`;
   const ratio = Number(row.IR_ratio).toFixed(3);
   const specificity = Number(row.IR_specificity).toFixed(3);
   const detailId = `ir-evidence-${mobile?'mobile':'table'}-${row.index}`;
-  const disclosure = evidenceLink(row) || `<button type="button" class="table-action" data-open-event="${row.index}" aria-expanded="false" aria-controls="${detailId}" aria-label="View evidence for ${escapeHTML(row.intron_id)}">View evidence</button>`;
+  const disclosure = `<button type="button" class="table-action" data-open-event="${row.index}" aria-expanded="false" aria-controls="${detailId}" aria-label="View evidence for ${escapeHTML(row.intron_id)}">View evidence</button>`;
   if (mobile) {
     return `<li data-event="${row.index}"><div class="catalogue-mobile-row"><div><strong>${escapeHTML(row.intron_id)}</strong><div class="catalogue-event-meta">${coordinate}${species?`<span>${species}</span>`:''}</div></div>${disclosure}</div><p class="catalogue-metrics">IR ratio <b>${ratio}</b> · Specificity <b>${specificity}</b></p><div id="${detailId}" hidden></div></li>`;
   }
@@ -302,28 +293,15 @@ async function route() {
   if(requested==='changelog'){location.replace('#releases');return;}
   // Section anchors inside Releases remain on their parent page.
   if(requested==='release-history') {if(state.page!=='releases'){location.hash='releases';}else document.getElementById('release-history')?.scrollIntoView();return;}
+  const page = document.getElementById(`page-${requested}`) ? requested : 'overview';
   const params=new URLSearchParams(query);
-  const page = requested==='catalogue'&&params.has('evidence') ? 'evidence'
-    : requested!=='evidence'&&document.getElementById(`page-${requested}`) ? requested : 'overview';
   const previousPage=state.page; const token=++state.routeToken;
   state.page=page; state.data=null; state.view=null;
   let code=Object.hasOwn(SPECIES,params.get('species')) ? params.get('species') : 'all';
   document.querySelectorAll('.page').forEach(section=>section.hidden=section.id!==`page-${page}`);
-  document.title=`${{overview:'Plant intron-retention resources',catalogue:'Browse IR priors',evidence:'IR evidence viewer',resources:'All downloads',references:'Genomes & annotations',samples:'Source samples',methods:'Methods',releases:'Releases',release:'Release details'}[page]} | PlantIR Prior`;
+  document.title=`${{overview:'Plant intron-retention resources',catalogue:'Browse IR priors',resources:'All downloads',references:'Genomes & annotations',samples:'Source samples',methods:'Methods',releases:'Releases',release:'Release details'}[page]} | PlantIR Prior`;
   if(previousPage!==page){window.scrollTo({top:0,behavior:'instant'});$('main-content').focus({preventScroll:true});}
-  window.dispatchEvent(new CustomEvent('plantir:route',{detail:{page:page==='evidence'?'catalogue':page,species:code}}));
-  if (page==='evidence') {
-    const host = $('ir-viewer');
-    host.innerHTML = '<h1 id="ir-viewer-title">IR evidence viewer</h1><p role="status">Loading read evidence…</p>';
-    const isCurrent = () => state.routeToken===token;
-    try {
-      const {openEvidence} = await import('./ir-evidence-viewer.js?v=3');
-      if (isCurrent()) await openEvidence(host,params,isCurrent);
-    } catch {
-      if (isCurrent()) host.innerHTML = '<h1 id="ir-viewer-title">IR evidence viewer</h1><p role="alert">Read evidence could not be loaded.</p><a class="quiet-link" href="#catalogue">Return to Browse</a> <button type="button" class="table-action" data-retry>Retry</button>';
-    }
-    return;
-  }
+  window.dispatchEvent(new CustomEvent('plantir:route',{detail:{page,species:code}}));
   if(page==='releases'||page==='release'){window.PlantIRReleases.render(page,params);return;}
   if(page!=='catalogue'&&!RESOURCE_PAGES.includes(page))return;
   const eventPage=page==='catalogue';
