@@ -95,7 +95,7 @@ function evidenceLink(row) {
   const release = window.PlantIRReleases.catalogueRecord(state.view,row.code);
   const evidence = window.PLANTIR_EVIDENCE?.[release?.key];
   const available = evidence?.[row.gene_id];
-  if (!evidence?.dataset && (!Array.isArray(available) || !available.includes(row.intron_uid))) return '';
+  if (evidence?.complete !== true && (!Array.isArray(available) || !available.includes(row.intron_uid))) return '';
   const params = new URLSearchParams({species:row.code,release:release.key,evidence:row.gene_id,intron:row.intron_uid});
   return `<a class="table-action" href="#catalogue?${escapeHTML(params)}" aria-label="View evidence for ${escapeHTML(row.intron_id)}">View evidence</a>`;
 }
@@ -317,8 +317,8 @@ async function route() {
     host.innerHTML = '<h1 id="ir-viewer-title">IR evidence viewer</h1><p role="status">Loading read evidence…</p>';
     const isCurrent = () => state.routeToken===token;
     try {
-      const {openEvidence} = await import('./ir-evidence-viewer.js?v=3');
-      if (isCurrent()) await openEvidence(host,params,isCurrent);
+      const {openEvidence} = await import('./ir-evidence-viewer.js?v=71a05ced048c');
+      if (isCurrent()) await openEvidence(host,params,isCurrent,loadStudyData);
     } catch {
       if (isCurrent()) host.innerHTML = '<h1 id="ir-viewer-title">IR evidence viewer</h1><p role="alert">Read evidence could not be loaded.</p><a class="quiet-link" href="#catalogue">Return to Browse</a> <button type="button" class="table-action" data-retry>Retry</button>';
     }

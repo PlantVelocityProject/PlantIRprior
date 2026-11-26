@@ -1,25 +1,33 @@
-const CLASSES = [
-  { label: 'Spliced', color: '#42688e' },
-  { label: 'Retention-specific', color: '#397453' },
-  { label: 'Other retained', color: '#9a6027' },
+const EVIDENCE_CLASSES = ['Spliced', 'Retention-specific', 'Other retained'];
+const TRACKS = [
+  { label: 'Spliced', color: '#42688e', classes: [0] },
+  { label: 'Retained', color: '#397453', classes: [1, 2] },
 ];
 const WIDTH = 1184;
 const LEFT = 248;
-const RIGHT = 1085;
+const RIGHT = WIDTH - 18;
 const TOP = 34;
 const ROW = 26;
 const format = new Intl.NumberFormat('en-US').format;
-const sum = values => values.reduce((total, value) => total + value, 0);
 const escape = value => String(value).replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
-const ratio = (numerator, denominator) => denominator ? numerator / denominator : null;
-const metric = value => value === null ? '—' : value.toFixed(3);
 
-export function summarize(event) {
-  const counts = event.totals;
-  const [spliced, specific, other] = counts;
-  const retained = specific + other;
-  const informative = spliced + retained;
-  return {counts, informative, groups: event.patterns, retained, irRatio: ratio(retained, informative), specificity: ratio(specific, retained)};
+function publishedMetrics(row) {
+  const fields = [
+    ['IR ratio', 'IR_ratio'],
+    ['IR specificity', 'IR_specificity'],
+    ['Informative reads', 'N_informative'],
+    ['Spliced reads', 'N_spliced'],
+    ['Retained reads', 'N_retained'],
+    ['Retention-specific reads', 'N_specific'],
+  ];
+  return fields.map(([label, key]) => {
+    const raw = row[key];
+    const value = Number(raw);
+    if (raw == null || raw === '' || !Number.isFinite(value)) {
+      throw new Error(`Published evidence is missing ${key}`);
+    }
+    return [label, key.startsWith('IR_') ? value.toFixed(3) : format(value)];
+  });
 }
 
 function intervals(positions, offset = 0) {
@@ -53,14 +61,19 @@ function intervalLabel(data, [start, end]) {
   return `Chr ${data.chromosome}:${format(start + 1)}–${format(end)}`;
 }
 
-function drawTracks(data, event, view, summary) {
+function drawTracks(data, event, view) {
   const [start, end] = view;
   const [origin, geneEnd] = data.span;
   const clip = value => Math.max(start, Math.min(end, value));
   const x = value => LEFT + ((clip(value) - start) / (end - start)) * (RIGHT - LEFT);
   const modelsEnd = 62 + data.transcripts.length * ROW;
   const coverageEnd = modelsEnd + 94;
-  const height = coverageEnd + sum(summary.groups.map(group => 40 + Math.max(group.length, 1) * ROW));
+  const tracks = TRACKS.map(({label, color, classes}) => ({
+    label, color,
+    patterns: classes.flatMap(index => event.patterns[index].slice(0, 5)
+      .map(pattern => ({pattern, evidenceClass: EVIDENCE_CLASSES[index]}))),
+  }));
+  const height = tracks.reduce((bottom, {patterns}) => bottom + 40 + Math.max(patterns.length, 1) * ROW, coverageEnd);
   const chartInk = '#243329';
   const grid = '#dce5d9';
   const muted = '#54675a';
@@ -73,9 +86,8 @@ function drawTracks(data, event, view, summary) {
       line(targetStart, TOP, targetStart, height, '#cba451', 'stroke-dasharray="4 4"'),
       line(targetEnd, TOP, targetEnd, height, '#cba451', 'stroke-dasharray="4 4"'));
   }
-  body.push(line(229, TOP, 229, height, grid), line(1099, TOP, 1099, height, grid),
-    line(LEFT, TOP, RIGHT, TOP, '#819586'), text(18, 22, 'Genome position', 'font-weight="600"'),
-    text(1165, 22, 'Reads', `fill="${muted}" text-anchor="end" font-weight="600"`));
+  body.push(line(229, TOP, 229, height, grid),
+    line(LEFT, TOP, RIGHT, TOP, '#819586'), text(18, 22, 'Genome position', 'font-weight="600"'));
   for (const tick of ticks) {
     const px = x(tick - 1);
     const anchor = px < LEFT + 24 ? 'start' : px > RIGHT - 24 ? 'end' : 'middle';
@@ -111,36 +123,37 @@ function drawTracks(data, event, view, summary) {
   }).filter(({a, b}) => a < end && b > start);
   const maxDepth = Math.ceil(Math.max(0, ...bins.map(bin => bin.depth)));
   const baseline = coverageEnd - 12;
-  body.push(line(LEFT, baseline, RIGHT, baseline, '#819586'),
-    text(1165, baseline + 4, '0', `fill="${muted}" text-anchor="end"`));
+  body.push(line(LEFT, baseline, RIGHT, baseline, '#819586'));
   if (maxDepth) {
     const coverage = bins.map(({a, b, depth}) => `H${x(a)}V${baseline - depth * 61 / maxDepth}H${x(b)}`).join('');
-    body.push(`<path d="M${LEFT},${baseline}${coverage}V${baseline}Z" fill="#93b29a" fill-opacity=".64" stroke="#688d73"/>`,
-      text(1165, baseline - 57, format(maxDepth), `fill="${muted}" text-anchor="end"`));
+    body.push(`<path d="M${LEFT},${baseline}${coverage}V${baseline}Z" fill="#93b29a" fill-opacity=".64" stroke="#688d73"/>`);
   }
   let top = coverageEnd;
-  CLASSES.forEach(({label, color}, groupIndex) => {
-    const patterns = summary.groups[groupIndex];
-    const total = summary.counts[groupIndex];
-    const fraction = ratio(sum(patterns.map(pattern => pattern.count)), total);
+  for (const {label, color, patterns} of tracks) {
     body.push(line(0, top, WIDTH, top, grid), rect(18, top + 12, 9, 9, color, 'rx="1.5"'),
-      text(34, top + 21, label, `fill="${color}" font-weight="600" font-size="15"`),
-      text(1165, top + 21, `${format(total)} total`, `fill="${color}" text-anchor="end" font-weight="600"`));
-    if (fraction !== null && fraction < 1) {
-      body.push(text(1165, top + 36, `${Math.floor(100 * fraction)}% shown`, `fill="${muted}" text-anchor="end" font-size="11"`));
-    }
+      text(34, top + 21, label, `fill="${color}" font-weight="600" font-size="15"`));
     if (!patterns.length) body.push(text(34, top + 47, 'No supporting reads', `fill="${muted}"`));
-    patterns.forEach((pattern, i) => {
+    patterns.forEach(({pattern, evidenceClass}, i) => {
       const y = top + 47 + i * ROW;
-      const details = `${label} pattern ${i + 1} · ${format(pattern.count)} reads · ${pattern.junctions.length / 2} splice junctions`;
-      const [minStart, maxStart, minEnd, maxEnd] = pattern.endpoints.map(value => origin + value);
       const geometry = intervals(pattern.junctions, origin).map(([a, b]) => x(b) > x(a) ? line(x(a), y, x(b), y, color, 'stroke-width="1.5"') : '')
         .concat(intervals(pattern.blocks, origin).map(([a, b]) => x(b) > x(a) ? rect(x(a), y - 5, x(b) - x(a), 10, color, 'rx="1"') : ''));
-      body.push(`<g class="ir-pattern" tabindex="0" role="group" aria-label="${escape(details)}"><title>${escape(`${details}\nAligned starts ${format(minStart + 1)}–${format(maxStart + 1)} · ends ${format(minEnd)}–${format(maxEnd)}`)}</title>${rect(4, y - 11, WIDTH - 8, 22, 'transparent', 'class="ir-row-focus" rx="3"')}${text(34, y + 4, `Pattern ${i + 1}`, `fill="${muted}"`)}${geometry.join('')}${text(1165, y + 4, format(pattern.count), 'text-anchor="end"')}</g>`);
+      const isSpecific = evidenceClass === EVIDENCE_CLASSES[1];
+      const subtype = evidenceClass === label ? '' : `<g class="ir-pattern-subtype" aria-hidden="true">
+        ${rect(106, y - 10, 116, 20, isSpecific ? '#edbbc8' : '#eff6ee', isSpecific ? 'rx="4" stroke="#d55c7a"' : 'rx="4" stroke="#9ab6a0"')}
+        ${text(164, y + 4, evidenceClass, `text-anchor="middle" font-size="11"${isSpecific ? ' fill="#161213"' : ''}`)}
+      </g>`;
+      body.push(`<g class="ir-pattern" tabindex="0" role="group" aria-label="${escape(`${evidenceClass} pattern ${i + 1}`)}">
+        ${rect(4, y - 11, WIDTH - 8, 22, 'transparent', 'class="ir-row-focus" rx="3"')}
+        ${text(34, y + 4, `Pattern ${i + 1}`, `fill="${muted}"`)}${geometry.join('')}${subtype}
+      </g>`);
     });
     top += 40 + Math.max(patterns.length, 1) * ROW;
-  });
-  return {height, body: `<g fill="${chartInk}" font-size="13" font-family="Geist, Arial, sans-serif">${body.join('')}</g>`};
+  }
+  const subtypeStyle = `<style>
+    .ir-pattern-subtype { visibility: hidden; pointer-events: none; }
+    .ir-pattern:hover .ir-pattern-subtype, .ir-pattern:focus .ir-pattern-subtype { visibility: visible; }
+  </style>`;
+  return {height, body: `${subtypeStyle}<g fill="${chartInk}" font-size="13" font-family="Geist, Arial, sans-serif">${body.join('')}</g>`};
 }
 
 function initialView(data, event) {
@@ -153,10 +166,24 @@ function initialView(data, event) {
   return [left, left + width];
 }
 
-function exportTracks(data, event, view, chart, summary) {
-  const height = chart.height + 100;
-  const sources = event.reconciled ? 'BAM counts match the catalogue sample counts' : 'BAM reanalysis · historical catalogue uses a separate count';
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${WIDTH}" height="${height}" viewBox="0 0 ${WIDTH} ${height}"><title>${escape(`IR evidence · ${event.id}`)}</title><metadata>${escape(`${event.uid} | ${data.release} | ${sources}`)}</metadata>${rect(0, 0, WIDTH, height, '#fff')}<g font-family="Arial, sans-serif" fill="#243329">${text(18, 28, `${event.id} · ${intervalLabel(data, event.interval)}`, 'font-size="20" font-weight="bold"')}${text(18, 49, `${data.release} · ${intervalLabel(data, view)} · ${sources}`, 'font-size="13"')}${text(18, 70, `IR ratio ${metric(summary.irRatio)} · IR specificity ${metric(summary.specificity)} · ${format(summary.informative)} informative reads · ${event.coverage_bin_width} bp coverage bins`, 'font-size="13"')}</g><g transform="translate(0 88)">${chart.body}</g></svg>`;
+function exportTracks(data, event, view, chart, metrics) {
+  const chartOffset = 122;
+  const height = chart.height + chartOffset;
+  const [headline, counts] = [metrics.slice(0, 3), metrics.slice(3)]
+    .map(group => group.map(([label, value]) => `${label} ${value}`).join(' · '));
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${WIDTH}" height="${height}" viewBox="0 0 ${WIDTH} ${height}">
+    <title>${escape(`IR evidence · ${event.id}`)}</title>
+    <metadata>${escape(`${event.uid} | ${data.release} | Published IR metrics | BAM read tracks`)}</metadata>
+    ${rect(0, 0, WIDTH, height, '#fff')}
+    <g font-family="Arial, sans-serif" fill="#243329" font-size="13">
+      ${text(18, 28, `${event.id} · ${intervalLabel(data, event.interval)}`, 'font-size="20" font-weight="bold"')}
+      ${text(18, 49, `${data.release} · ${intervalLabel(data, view)}`)}
+      ${text(18, 70, `Published IR evidence · ${headline}`)}
+      ${text(18, 89, counts)}
+      ${text(18, 108, `BAM read tracks · ${event.coverage_bin_width} bp coverage bins`)}
+    </g>
+    <g transform="translate(0 ${chartOffset})">${chart.body}</g>
+  </svg>`;
   const url = URL.createObjectURL(new Blob([svg], {type:'image/svg+xml;charset=utf-8'}));
   const link = document.createElement('a');
   link.href = url;
@@ -165,15 +192,11 @@ function exportTracks(data, event, view, chart, summary) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-function renderViewer(host, data, params, release) {
-  const event = data.events.find(item => item.uid === params.get('intron')) || data.events[0];
+function renderViewer(host, data, params, release, event, metrics) {
   const species = window.PLANTIR_RELEASES.species[release.species];
   const reference = `${release.reference_id} · ${release.annotation_id}`;
   const catalogueParams = new URLSearchParams({species:release.species, release:release.key});
   const speciesLink = `#catalogue?${escape(catalogueParams)}`;
-  const published = event.published_counts;
-  const publishedRetained = published[1] + published[2];
-  const publishedInformative = sum(published);
   const releaseLink = `#release?${escape(new URLSearchParams({release:release.key}))}`;
   host.innerHTML = `
     <nav class="ir-breadcrumb" aria-label="Breadcrumb"><a href="#catalogue">Browse IR priors</a><span aria-hidden="true">›</span><a href="${speciesLink}"><i>${escape(species.name)}</i></a><span aria-hidden="true">›</span><span aria-current="page">${escape(data.gene)}</span></nav>
@@ -182,27 +205,23 @@ function renderViewer(host, data, params, release) {
     <div class="ir-summary">
       <div class="ir-target"><div><label for="ir-target-select">Target intron</label><select id="ir-target-select">${data.events.map(item => `<option value="${escape(item.uid)}"${item === event ? ' selected' : ''}>${escape(item.id)}</option>`).join('')}</select></div>
         <div><span class="ir-label">Genomic interval</span><p class="ir-interval"><strong>${escape(intervalLabel(data, event.interval))}</strong><span>${escape(data.strand)} strand</span></p></div>
-        <span class="ir-status${event.reconciled ? '' : ' ir-status-pilot'}">${event.reconciled ? 'High-confidence IR' : 'BAM reanalysis'}</span>
+        <span class="ir-status">Published IR evidence</span>
       </div>
       <dl class="ir-metrics" id="ir-metrics"></dl>
     </div>
     <section class="ir-panel" aria-labelledby="ir-tracks-title">
-      <div class="ir-toolbar"><div><h2 id="ir-tracks-title">Read evidence</h2><p>Up to five structures per evidence class, ranked by read support</p></div>
+      <div class="ir-toolbar"><div><h2 id="ir-tracks-title">BAM read tracks</h2><p>Up to five structures per retained subtype. Hover, focus, or tap a retained row to see its subtype.</p></div>
         <div class="ir-zoom" role="group" aria-label="Zoom controls"><button type="button" data-zoom="out" aria-label="Zoom out">−</button><button type="button" data-zoom="in" aria-label="Zoom in">+</button><button type="button" data-zoom="reset">Reset</button></div></div>
       <div class="ir-region"><p id="ir-region" aria-live="polite"></p><span><i aria-hidden="true"></i>Selected IR interval</span></div>
       <div id="ir-plot" class="ir-plot" tabindex="0" role="region" aria-label="Genomic evidence tracks" aria-describedby="ir-keyboard"></div>
       <p id="ir-keyboard" class="sr-only">Use the left and right arrow keys to pan the genomic region. Use the zoom controls to change its scale.</p>
-      <p class="ir-note"><strong>${event.reconciled ? 'Count verified.' : 'BAM reanalysis.'}</strong> ${event.reconciled ? 'The counts match the historical release sample by sample.' : `The viewer shows BAM reanalysis counts. The historical catalogue reports ${format(publishedInformative)} informative reads and IR specificity ${metric(ratio(published[1], publishedRetained))}.`} Coverage shows mean depth in ${event.coverage_bin_width} bp bins across informative reads.</p>
+      <p class="ir-note">Coverage shows mean depth of informative BAM reads in ${event.coverage_bin_width} bp bins.</p>
     </section>
-    <div class="ir-legend"><strong>Evidence classes</strong>${CLASSES.map(({label, color}) => `<span><i style="background:${color}" aria-hidden="true"></i>${label}</span>`).join('')}<p>Retention-specific reads are a subset of retained reads.</p></div>`;
+    <div class="ir-legend"><strong>Evidence classes</strong>${TRACKS.map(({label, color}) => `<span><i style="background:${color}" aria-hidden="true"></i>${label}</span>`).join('')}<p>Retention-specific reads are a subset of retained reads.</p></div>`;
 
   const byId = id => host.querySelector(`#${id}`);
   const plot = byId('ir-plot');
-  const summary = summarize(event);
-  const details = [['IR ratio', metric(summary.irRatio)], ['IR specificity', metric(summary.specificity)],
-    ['Informative reads', format(summary.informative)], ['Spliced reads', format(summary.counts[0])],
-    ['Retained reads', format(summary.retained)], ['Retention-specific reads', format(summary.counts[1])]];
-  byId('ir-metrics').innerHTML = details.map(([label, value]) => `<div><dt>${label}</dt><dd>${value}</dd></div>`).join('');
+  byId('ir-metrics').innerHTML = metrics.map(([label, value]) => `<div><dt>${label}</dt><dd>${value}</dd></div>`).join('');
   const [minimum, maximum] = data.span;
   const initial = initialView(data, event);
   let view = initial;
@@ -215,7 +234,7 @@ function renderViewer(host, data, params, release) {
     const span = view[1] - view[0];
     const length = span >= 1000 ? `${Math.round(span / 100) / 10} kb` : `${format(span)} bp`;
     byId('ir-region').innerHTML = `Region <strong>${escape(intervalLabel(data, view))}</strong> <span aria-hidden="true">·</span> ${length}`;
-    chart = drawTracks(data, event, view, summary);
+    chart = drawTracks(data, event, view);
     plot.innerHTML = `<svg viewBox="0 0 ${WIDTH} ${chart.height}" width="${WIDTH}" height="${chart.height}" role="group" aria-label="Gene models, read coverage and splice patterns">${chart.body}</svg>`;
     host.querySelector('[data-zoom="in"]').disabled = span <= minimumWidth;
     host.querySelector('[data-zoom="out"]').disabled = span >= maximumWidth;
@@ -247,6 +266,9 @@ function renderViewer(host, data, params, release) {
     if (key.target !== plot) plot.focus({preventScroll: true});
     windowAt(view[0] + (key.key === 'ArrowLeft' ? -.2 : .2) * span, span);
   });
+  plot.addEventListener('click', click => {
+    click.target.closest('.ir-pattern')?.focus({preventScroll: true});
+  });
   plot.addEventListener('pointerdown', pointer => {
     if (pointer.button !== 0 || !pointer.isPrimary) return;
     const bounds = plot.firstElementChild.getBoundingClientRect();
@@ -264,25 +286,23 @@ function renderViewer(host, data, params, release) {
       if (drag?.id === pointer.pointerId && (type !== 'pointerleave' || !plot.hasPointerCapture(pointer.pointerId))) drag = undefined;
     });
   }
-  byId('ir-export').addEventListener('click', () => exportTracks(data, event, view, chart, summary));
+  byId('ir-export').addEventListener('click', () => exportTracks(data, event, view, chart, metrics));
   render();
 }
 
-export async function openEvidence(host, params, isCurrent) {
+export async function openEvidence(host, params, isCurrent, loadStudyData) {
   const release = window.PLANTIR_RELEASES.records[params.get('release')];
   const gene = params.get('evidence');
   const availability = window.PLANTIR_EVIDENCE?.[release?.key];
-  const dataset = availability?.dataset;
   const events = availability?.[gene];
   const uid = params.get('intron');
   const legacyMatch = Array.isArray(events) && (!uid || events.includes(uid));
   const unavailable = () => {
     host.innerHTML = '<h1 id="ir-viewer-title">IR evidence viewer</h1><p role="status">Read structures are unavailable for this event and release.</p><a class="quiet-link" href="#catalogue">Return to Browse</a>';
   };
-  if (!release || !gene || !/^[A-Za-z0-9_.-]+$/.test(gene) || (!dataset && !legacyMatch)) return unavailable();
+  if (!release || !gene || !/^[A-Za-z0-9_.-]+$/.test(gene) || (availability?.complete !== true && !legacyMatch)) return unavailable();
   const namespace = release.key.split('/').map(encodeURIComponent).join('/');
-  const base = dataset ? `${namespace}/${encodeURIComponent(dataset)}` : namespace;
-  const response = await fetch(`data/ir-evidence/${base}/${encodeURIComponent(gene)}.json?v=2`);
+  const response = await fetch(`data/ir-evidence/${namespace}/${encodeURIComponent(gene)}.json`, {cache: 'no-cache'});
   if (response.status === 404) {
     if (isCurrent()) unavailable();
     return;
@@ -292,9 +312,19 @@ export async function openEvidence(host, params, isCurrent) {
   if (data.schema !== 2 || data.release !== release.key || data.gene !== gene || !data.events.length) {
     throw new Error('Evidence file does not match the catalogue event');
   }
-  if (uid && !data.events.some(event => event.uid === uid)) {
+  const event = uid ? data.events.find(item => item.uid === uid) : data.events[0];
+  if (!event) {
     if (isCurrent()) unavailable();
     return;
   }
-  if (isCurrent()) renderViewer(host, data, params, release);
+  if (!isCurrent()) return;
+  const view = window.PlantIRReleases.selection(params);
+  const {events: catalogue} = await loadStudyData(view);
+  if (!isCurrent()) return;
+  const uidColumn = catalogue.columns.indexOf('intron_uid');
+  const geneColumn = catalogue.columns.indexOf('gene_id');
+  const row = catalogue.rows.find(values => values[uidColumn] === event.uid && values[geneColumn] === gene);
+  if (!row) throw new Error('Evidence event is missing from the selected release catalogue');
+  const published = Object.fromEntries(catalogue.columns.map((column, i) => [column, row[i]]));
+  renderViewer(host, data, params, release, event, publishedMetrics(published));
 }

@@ -1,128 +1,136 @@
-# Operations and recovery
+# Operations and Recovery
 
-Routine background commands and IDs are in [Local tasks](local-tasks.md). This reference covers selection, direct owner tools, evidence interpretation and recovery. Commands below do not grant authorization for maintenance.
+Set `IR_PROJECT` to the project root specified by the deployment before using these examples. Run maintenance operations within the scope authorized by the user. [Background task commands and IDs](local-tasks.md)
 
-```bash
-IR_PROJECT=/home/Zhuxiangrong/workspace/PlantIRagent
-```
+## Scope and budget
 
-## Select scope and budget
-
-| Selection | Meaning |
+| Option | What it controls |
 | --- | --- |
-| species | Selected reference groups; use all five codes only when requested |
-| project | Discovery filter only; never a computation boundary |
-| accession | Discovery and per-sample computation filter; aggregation still uses the complete group |
-| max-samples | Attempts per execution across selected species, including cleanup recovery |
-| discovery-limit | Run enrichment limit; not a remote candidate count or computation budget |
+| `species` | Selected reference groups. Use all five codes when the request covers all species. |
+| `project` | Discovery scope only. |
+| `accession` | Discovery and per-sample processing. Aggregation uses the complete reference group. |
+| `max-samples` | Total sample attempts per execution across selected species, including cleanup recovery. |
+| `discovery-limit` | Number of runs to enrich with metadata. Candidate counts and computation budgets are tracked separately. |
 
-For project-only computation, first obtain its accession set from original-archive metadata or a verified catalog. Pass every selected accession; stop if the set is empty or unverified. Never omit an empty accession selector and thereby expand scope.
+For project-scoped computation, obtain a verified accession set from the original archive or a verified catalog and pass each selected accession. Proceed only with a nonempty, verified set.
 
-API resume reuses stored settings. For a standalone historical cycle, read `cycles.request` and reproduce the original selectors, budget, references and scientific configuration with its actual `--batch-id`; the ID alone does not reconstruct arguments. Omitting it can select a new cycle if the catalog changed. Never create another cycle to bypass a cumulative budget or identity conflict.
+An API resume reuses the saved settings. For standalone recovery of a historical cycle, read `cycles.request` and supply the original selectors, budget, reference, and scientific settings along with its actual `--batch-id`. Omitting the ID after the catalog changes can create a new cycle. Respect cumulative budgets and task identity when recovering an execution.
 
-## Direct previews and reviewed discovery
+## Standalone previews and reviewed discovery
 
-These are independent examples. Offline update preview and online discovery preview have different side effects:
+Choose the example that matches the request. The online preview writes a review batch. The offline update preview reads existing metadata and plans the update.
 
 ```bash
-# Offline metadata plan; no remote discovery or scientific state writes
+# Plan from local metadata without contacting archives or writing scientific state
 bash "$IR_PROJECT/scripts/run_update.sh" --species ath --dry-run --json
 
-# Online discovery; saves a review batch without applying the catalog
+# Search online and save a review batch
 bash "$IR_PROJECT/scripts/run_discovery.sh" --species ath --batch-id ath-review-001 --dry-run --json
 
-# Apply that actual reviewed batch with its original selectors
+# Apply the reviewed batch offline using its original selectors
 bash "$IR_PROJECT/scripts/run_discovery.sh" --species ath --batch-id ath-review-001 --offline --apply --json
 
-# Plan pending publication for one reference group; does not publish
+# Preview publication for one reference group
 bash "$IR_PROJECT/scripts/run_aggregation.sh" --species ath --dry-run --json
 ```
 
-Discovery uses `--source`; unified update uses `--discovery-source`. Both follow original-archive routing. Formal launchers can create runtime caches, so a preview still needs launcher-directory access.
+Standalone discovery uses `--source`. The unified update uses `--discovery-source`. Both route requests to the original archive. The launcher can create runtime caches during previews and requires access to the relevant directories.
 
 ## Evidence and status
 
-| Source, relative to the project | What it establishes |
+| Project-relative source | What it records |
 | --- | --- |
-| Task receipt and process record under `state/agent/tasks/` | Execution identity, activity, return code and trusted result |
-| `state/updates.sqlite3` cycles | Original request, frozen input and historical cycle checkpoints |
-| `state/updates/<batch_id>/samples.snapshot.tsv` | Complete frozen catalog for the selected groups |
-| `logs/update/<batch_id>/` | Sample-stage and aggregation diagnostics |
-| `storage/evidence/<species>/<reference>/<annotation>/` | Candidate TSVs, run reports, registration and admission |
-| `storage/aggregates/<species>/<reference>/<annotation>/aggregate.sqlite3` | Applied contributions and published membership; not a file inventory or readiness verdict |
+| Receipts and process records under `state/agent/tasks/` | Execution identity, activity, exit code, and verified results |
+| `cycles` in `state/updates.sqlite3` | Original request, frozen inputs, and historical cycle checkpoints |
+| `state/updates/<batch_id>/samples.snapshot.tsv` | Complete frozen sample catalog for the selected groups |
+| `logs/update/<batch_id>/` | Per-sample stage and aggregation diagnostics |
+| `storage/evidence/<species>/<reference>/<annotation>/` | Candidate TSVs, run reports, registration, and admission |
+| `storage/aggregates/<species>/<reference>/<annotation>/aggregate.sqlite3` | Applied contributions and published membership |
 | `releases/<species>/<reference>/<annotation>/current.json` | Current formal scientific release |
-| `plantvelo/data/priors.json`, `website/data/releases/index.js` | Resource versions and committed website index |
+| `plantvelo/data/priors.json` and `website/data/releases/index.js` | Resource versions and the committed website index |
 
-A file count is an inventory, not a readiness count. A catalog-minus-TSV difference only estimates missing-file candidates. Existing files can be incompatible, damaged or awaiting recovery; aggregate membership can lag registration or retain active members absent from the current catalog.
+Use file counts for inventory and shared evidence checks for readiness. Comparing the sample catalog to the TSV inventory can identify candidates with missing files. Existing evidence may be incompatible, damaged, or awaiting recovery. Aggregate membership may lag registration and may include active samples removed from the current catalog.
 
-Shared checks distinguish valid contents, compatibility with the current request and admission of the whole target group. Unregistered new samples may enter the normal budgeted pipeline; a missing registered source is invalid, not permission to redownload. Native evidence binds reference, protocol, five parameters and software identity; accept only existing exact audited software migrations. Historical evidence uses formal admission and keeps unknown execution parameters. Pending publication is recovered before interpreting a replacement; any remaining publishing journal blocks group aggregation.
+Shared checks verify contents, compatibility with the current request, and admission of the full group. Unregistered samples can enter the normal workflow within budget. Treat a missing registered source as invalid evidence and preserve its record for authorized recovery. Native evidence is bound to the reference, protocol, five scientific parameters, and software identity. Accept only existing, explicitly audited software migrations. Historical evidence uses formal admission and preserves unknown parameters. Recover a frozen pending publication before interpreting a replacement. Complete any `publishing` journal before aggregating the group.
 
-For ordinary progress, use trusted receipts and per-group plans. An aggregation dry-run reports the registration-based plan, not a complete row-by-row source audit. Include the query time; old receipts describe their own invocation. Query SQLite with `mode=ro`, without creating databases or initializing UpdateState. A historical failure.json does not override a later successful receipt.
+Use verified receipts and group plans for routine progress checks. An aggregation dry run plans from registration records. Include the time of the check and attribute old receipts to their original execution. Open SQLite with `mode=ro` and use existing databases without initializing `UpdateState`. Use a later verified success receipt if an older `failure.json` still exists.
 
-Only when the user requests complete evidence verification:
+Run full evidence verification when the user requests it.
 
 ```bash
 bash "$IR_PROJECT/scripts/run_update.sh" --species ath --dry-run --verify-evidence --json
 ```
 
-This check bypasses success caches, can be slow on large tables, and writes no application state. It is not a routine preview, backlog counter or repair command. Cancellation is not verification success.
+This check bypasses cached successes and can take time on large tables. It leaves application state intact. Use it for full verification and record a cancelled check as cancelled.
 
-## Recovery decisions
+## Choose a recovery action
 
-| Observation | Action |
+| Observed state | Action |
 | --- | --- |
-| Active or unknown execution | Query the original task; do not start concurrently |
-| Retryable scientific interruption | Confirm stop, unchanged scope and sufficient authorized budget, then resume the original task |
-| Science succeeded, delivery failed | Independent `deliver`; preserve the original partial receipt |
-| Pending evidence publication/cleanup | Follow existing journals; do not infer completion from an intact old TSV |
-| Evidence hash, reference, parameter or admission conflict | Report the specific conflict; preserve artifacts for explicit maintenance |
-| Completed cycle | Return its frozen receipt; no new discovery, deferred processing or automatic delivery |
+| Execution active or unknown | Query the original task and resolve its state before starting new work. |
+| Recoverable scientific interruption | Confirm the execution has stopped, check scope and remaining authorization, and resume the original task. |
+| Scientific publication succeeded and delivery failed | Use independent `deliver` and preserve the original `partial` receipt. |
+| Evidence publication or cleanup pending | Follow the existing journals and verify the pending stage. |
+| Hash, reference, parameter, or admission conflict | Report the specific conflict and preserve the artifacts for authorized maintenance. |
+| Cycle complete | Replay the frozen receipt. Use a separate authorized request for later work. |
 
-The backend already retries. Within existing authorization and remaining budget, allow at most one extra recovery attempt for the same cause per interaction; if it persists, report it. Do not delete state or locks. Lock-file existence is not proof of a held lock.
+The backend already retries. Within the existing authorization and remaining budget, attempt one additional recovery for the same cause per interaction. Report the issue if it persists. Preserve state and locks. Check whether the lock is held before attributing a conflict to it.
 
-Transport backend, methods, timeout and retries may change without changing a frozen scientific request. For an incomplete ena-https stage, continue that backend rather than switching transports over partial files; it does not support CRR. See [Container network](container-network.md) for connectivity diagnosis. Do not change scientific settings to repair transport.
+The download backend, methods, timeout, and retry count can change while the frozen scientific request stays fixed. Continue an incomplete `ena-https` attempt with that backend so it can reuse partial files. Use a supported backend for CRR. Diagnose connection errors using the actual deployment and request route, keeping scientific settings fixed.
 
-## Delivery recovery
+## Retry delivery only
 
-Prefer `deliver --source-task` from Local tasks. It reuses the frozen job and selected resources/website targets, without discovery, calculation, aggregation or a new release. A website target is a global snapshot from the plan's complete version vector, not a promise to alter only one species.
+Use `deliver --source-task` to reuse the frozen job and its published scientific artifacts for the selected resource or website targets. The sample budget is 0. The website target covers the global snapshot across the species versions in the plan. [Delivery commands](local-tasks.md#retry-delivery-only)
 
-For explicit owner maintenance, the same coordinator accepts an existing job:
+For authorized maintenance, invoke the coordinator directly with an existing job.
 
 ```bash
 bash "$IR_PROJECT/scripts/run_delivery.sh" --job-id ACTUAL_JOB_ID --target website --json
 ```
 
-Replace ACTUAL_JOB_ID with the verified receipt value. If the original plan is missing or superseded, explicitly select the current formal release with species; do not silently retarget or roll back. Existing low-level resource/site tools remain maintenance options, not the routine recovery path. Scientific configuration changes alone do not require recomputing an already published delivery source.
+Replace `ACTUAL_JOB_ID` with the value from the verified receipt. If the plan is missing or superseded, explicitly select the current formal release for the relevant species. Use low-level resource and website tools for maintenance. Delivery can reuse already published scientific artifacts after changes to the scientific configuration.
 
-## Stop only the requested execution
+### IR Viewer archiving and delivery
 
-Stopping requires a user request and the original execution identity; a status query is not a stop request.
+The unified update passes `--ir-viewer-dir` to evidence extraction. It verifies and registers the Viewer archive before cleaning up the corresponding BAM and BAI. Pass the same option to enable this check during standalone evidence extraction. If the unified update reports `CLEANUP_FAILED` after an archive failure, it retains the BAM and BAI. Preserve the valid TSV and existing archive artifacts. Check the accession's evidence log, resolve the recorded cause, and resume the original scientific task within its authorized scope to finish cleanup.
 
-- API task: query its task-id, obtain the actual unit from its receipt, then `systemctl --user stop "$IR_UNIT"`. Confirm the unit stopped and re-query the original task.
-- Direct command or full verification: use its original tool/process handle. Otherwise verify PID, command line and launch identity, then send SIGTERM only to that execution; confirm exit. Do not use a broad name-based kill or stop unrelated work.
-- Preserve partial downloads, evidence, logs and locks. Record the actual stopped/interrupted/cancelled outcome and exit code when available; do not assume a fixed code or edit stale cycle rows.
-- Do not restart cancelled verification, resume the task or launch a replacement without a subsequent instruction authorizing that action.
+Under `storage/ir-viewer-export/<species>/<reference>/<annotation>/`, `manifest.json` records the shared intron catalog `introns.tsv.gz` and the completed sample files `samples/<accession>.jsonl.gz` and `samples/<accession>.run.json`. Before authorized historical BAM cleanup, verify the archive receipt and checksum for each accession. Check the manifest's `files` entries for coverage even if the archive job reports `complete`.
+
+Website delivery reuses verified Viewer JSON for the same release when available. To build it, compare the sample archives with the formal release cohort in `provenance.json` and verify the intron catalog, reference annotation, and archive checksums. If a receipt records the evidence version, check it against the formal release. Delivery writes per-gene JSON under `website/data/ir-evidence/<species>/<reference>/<annotation>/<release>/` and registers the files before switching Browse. The page and SVG summaries use formal metrics for the same release and `intron_uid`. Track support and coverage come from the per-sample archives.
+
+If the receipt shows successful scientific publication and failed website delivery, check the reported accession or path against the frozen cohort. Missing, damaged, or mismatched archives prevent the Browse switch. A held archive directory lock also prevents delivery when a merge is required. Once the inputs are repaired and the lock is released, retry the website target for the original job. Report any separate archive recovery from its own receipt.
+
+For authorized historical archive recovery, restore a matching archive from backup or rerun `scripts/export_ir_sample_tracks.py` with the original indexed BAMs for the affected species. Verify the recovered sample receipts against the frozen release cohort before retrying delivery.
+
+## Stop the requested execution
+
+Stop only an execution identified in the user's request.
+
+- For an API task, query its `task-id` and obtain the actual unit from its receipt. Run `systemctl --user stop "$IR_UNIT"`, confirm the unit has stopped, and query the original task again.
+- For a direct command or full verification, use the original tool or process handle. If the handle is unavailable, verify the PID, command line, and launch identity before sending SIGTERM to the identified execution. Confirm it exits.
+- Preserve partial files, evidence, logs, and locks. Record the actual status and exit code from the receipt when available. Leave old cycle records intact.
+- Keep cancelled or stopped work halted until the user authorizes another execution.
 
 ## Interpret counts and outcomes
 
-`summary` describes one invocation, not the lifetime of a task:
+`summary` describes one invocation.
 
-| Current field | Meaning / legacy alias |
+| Field | Meaning and legacy alias |
 | --- | --- |
-| attempted | Entered a stage chain, including cleanup; processed_samples |
-| ready_before | Valid evidence with no recovery/cleanup pending; ready_samples |
-| succeeded / failed / interrupted | Outcomes of this invocation's attempts |
-| deferred | Deferred by the invocation budget; deferred_samples |
-| unvisited | Not processed, including evidence blocked before an attempt |
+| `attempted` | Samples that entered a stage chain, including cleanup recovery. The legacy alias is `processed_samples`. |
+| `ready_before` | Valid evidence with all recovery and cleanup complete. The legacy alias is `ready_samples`. |
+| `succeeded`, `failed`, `interrupted` | Outcomes of attempts in this invocation. |
+| `deferred` | Samples deferred by the invocation budget. The legacy alias is `deferred_samples`. |
+| `unvisited` | Samples left unprocessed, including those blocked by evidence issues before an attempt. |
 
-Unknown historical values stay null. `result_replayed=true` counts belong to the original invocation, not new processing. Do not infer per-species counts from global totals or treat total_attempt_budget as actual work.
+Keep unknown historical values as `null`. When `result_replayed=true`, attribute the counts to the original invocation. Use per-species receipts for species counts and actual attempts for work performed. `total_attempt_budget` records the authorized upper bound.
 
-For waiting, report group new_samples/threshold. After publication use pending_new_samples; if absent, report unknown or query the same group rather than assuming zero. Complete can contain deferred work; published is scientific release success, not resource/site delivery success. Preserve valid scientific output after a later failure.
+For a group in `waiting`, report `new_samples` against `threshold`. After publication, use `pending_new_samples` when available. If it is unavailable, report it as unknown or query the same group. A `complete` result may still include deferred samples. `published` confirms scientific publication. Read the resource and website delivery outcomes separately and preserve valid scientific outputs if a later stage fails.
 
-## Explicit maintenance only
+## Authorized maintenance
 
-Use the project docs for evidence rebuilding, initial baselines, forced publication, replacements, withdrawals and catalog edits. Never automatically relabel legacy evidence, relax admission, change thresholds or remove samples. Raw-signal submissions require original-archive file-type evidence; a slow/failed download alone is insufficient. Removing a catalog row does not withdraw its existing contribution, and discovery may re-add it.
+Follow the project documentation for evidence rebuilds, initial baselines, forced publication, replacements, withdrawals, and catalog edits. Keep legacy evidence labels, admission rules, thresholds, and sample membership as recorded during ordinary updates. Verify raw-signal submissions using file-type evidence from the original archive. Removing a catalog row leaves its existing contribution in place, and discovery can add the sample again.
 
-Project references: `docs/update-workflow.md`, `docs/task-result-contract.md`, `docs/delivery-recovery.md`, `docs/evidence-admission.md`, `docs/sample-discovery.md`, `docs/aggregation-tool.md`, `docs/intermediate-cleanup.md`.
+Project documentation includes `docs/update-workflow.md`, `docs/task-result-contract.md`, `docs/delivery-recovery.md`, `docs/evidence-admission.md`, `docs/sample-discovery.md`, `docs/aggregation-tool.md`, and `docs/intermediate-cleanup.md`.
 
-Publication policy: 50 new valid samples is an advisory checkpoint. Ordinary updates never publish or deliver; explicit `start --publish-only` performs publication and delivery with zero sample attempts. Pending scientific publication also requires an explicit publication request.
+Use 50 new valid samples as a review checkpoint. Ordinary updates accumulate evidence. Use an explicitly requested `start --publish-only` to publish and deliver with zero sample attempts, including when recovering a pending scientific publication.

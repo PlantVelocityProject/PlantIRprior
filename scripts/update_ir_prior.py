@@ -196,6 +196,7 @@ def stage_arguments(stage,args,snapshot,row,group):
         result+=['--config',str(args.alignment_config),'--download-state-db',str(args.state_dir/'downloads.sqlite3')]
     if stage=='evidence':
         result+=['--config',str(args.evidence_config),'--alignment-state-db',str(args.state_dir/'alignments.sqlite3')]
+        result+=['--ir-viewer-dir',str(PROJECT/'storage/ir-viewer-export')]
     return result
 
 

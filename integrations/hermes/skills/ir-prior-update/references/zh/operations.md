@@ -2,9 +2,7 @@
 
 后台命令与编号见[本地任务](local-tasks.md)。本参考只展开范围、维护、证据和恢复；命令示例不额外授予维护权限。
 
-```bash
-IR_PROJECT=/home/Zhuxiangrong/workspace/PlantIRagent
-```
+命令中的 `IR_PROJECT` 指部署环境的实际项目根目录。
 
 ## 范围与预算
 
@@ -80,11 +78,11 @@ bash "$IR_PROJECT/scripts/run_update.sh" --species ath --dry-run --verify-eviden
 
 后端已有重试。在既有授权和剩余预算内，每次交互最多额外恢复一次同原因故障；仍失败则报告，不删除状态或锁。锁文件存在不等于锁仍被持有。
 
-下载后端、方法、超时和重试数可在不改变冻结科学请求的前提下调整。ena-https 暂存未完成时沿用该后端，不换方式接管半成品；它不支持 CRR。连通问题见[容器网络](../container-network.md)，不改科学设置来修传输。
+下载后端、方法、超时和重试数可在不改变冻结科学请求的前提下调整。ena-https 暂存未完成时沿用该后端，不换方式接管半成品；它不支持 CRR。连接故障按部署环境检查实际请求路径，不改科学设置来修传输。
 
 ## 仅补交付
 
-优先使用本地任务说明中的 deliver --source-task，复用固定 job 和选定的 resources/website 目标，不检索、计算、聚合或新增科学发布。网站目标是计划中的全局版本快照，不代表只修改一个物种的网站内容。
+优先使用本地任务说明中的 `deliver --source-task`，为选定的资源或网站目标复用固定 job 和已发布的科学产物，样本尝试数为 0。网站目标覆盖计划中各物种版本组成的全局快照。
 
 明确维护可直接使用已有 job：
 
@@ -93,6 +91,18 @@ bash "$IR_PROJECT/scripts/run_delivery.sh" --job-id ACTUAL_JOB_ID --target websi
 ```
 
 ACTUAL_JOB_ID 须替换为真实回执值。计划缺失或过期时，明确选择物种的当前正式发布，不静默追新或回退。低层资源/网站工具保留为维护选择，不作为日常恢复主路径；仅科学配置变化不要求重算已发布交付源。
+
+### IR Viewer 归档与交付
+
+统一更新给证据提取传入 `--ir-viewer-dir`，先校验并登记逐样本 Viewer 归档，再清理对应 BAM/BAI。独立执行证据提取时，传入同一参数可以启用这项校验。统一更新中归档失败会报告 `CLEANUP_FAILED`，两个文件都会保留。保留已有归档和有效 TSV，查看原 accession 的证据日志，解决回执中记录的原因后，按已获授权的恢复流程续跑原科学任务，完成待办清理。
+
+`storage/ir-viewer-export/<species>/<reference>/<annotation>/` 下的 `manifest.json` 记录公共 `introns.tsv.gz` 目录表，以及已完成 accession 的 `samples/<accession>.jsonl.gz` 和 `samples/<accession>.run.json`。单独获准清理历史 BAM 时，先逐个核对拟清理 accession 的归档回执和校验和。即使归档作业状态为 `complete`，也要用清单的 `files` 条目核对样本集合。
+
+网站交付优先复用已验证的同版 Viewer JSON。需要生成时，按正式版本的 `provenance.json` 核对样本集合与逐样本归档，校验内含子目录表、参考注释和归档校验和。归档回执提供证据版本信息时，还会与正式版本核对。逐基因 JSON 写入 `website/data/ir-evidence/<species>/<reference>/<annotation>/<release>/`，登记完成后再切换 Browse。页面和 SVG 摘要使用同一 release、同一 `intron_uid` 的正式指标。轨道支持量和覆盖度来自逐样本归档。
+
+回执显示科学发布成功而网站目标失败时，按报错的 accession 或路径核对该固定版本的归档。归档缺失、损坏或错版会阻止 Browse 切换。后台导出持有归档目录锁时，需要合并的交付也会失败。输入修复且目录锁释放后，使用上面的交付命令重试原 job 的网站目标。单独的归档恢复按其自身回执报告。
+
+单独获准恢复历史归档时，可从备份恢复匹配的归档，或通过 `scripts/export_ir_sample_tracks.py` 使用受影响物种的原始带索引 BAM 重导。按固定发布的样本清单核对恢复后的归档回执，再重试交付。
 
 ## 仅停止指定执行
 
@@ -125,4 +135,4 @@ waiting 报 new_samples/threshold；发布后用 pending_new_samples，缺失则
 
 项目文档：docs/update-workflow.md、docs/task-result-contract.md、docs/delivery-recovery.md、docs/evidence-admission.md、docs/sample-discovery.md、docs/aggregation-tool.md、docs/intermediate-cleanup.md。
 
-Publication policy: 50 new valid samples is an advisory checkpoint. Ordinary updates never publish or deliver; explicit `start --publish-only` performs publication and delivery with zero sample attempts. Pending scientific publication also requires an explicit publication request.
+发布规则：50 个新增有效样本只是检查点。普通更新不发布或交付；明确的 `start --publish-only` 会在样本尝试数为 0 的情况下执行发布和交付。待完成的科学发布也需要明确的发布请求。

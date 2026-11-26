@@ -1,60 +1,60 @@
-# Progress reports
+# Progress Reports
 
-## Timing and delivery
+## Schedule and destination
 
-For an authorized long-running update, use a reliable available background trigger to send a brief report every **15 minutes**, including when nothing visibly changed. A new verified failure, task completion or required user decision is reported immediately; count that message as the latest report to avoid a duplicate periodic message.
+For an authorized long-running task, use a reliable available background trigger and report at the interval requested by the user. The default is every 15 minutes. Send a brief report even when progress is unchanged. Report confirmed failures, completion, or a required user decision promptly, and count that message as the latest report.
 
-Use the originating conversation or another destination explicitly selected by the user. Verify the task/destination binding; do not choose an unrelated chat, account or group. If the destination or persistent scheduling capability cannot be established, say periodic reporting is unavailable. The task API and this skill do not themselves schedule or send messages. Use only capabilities verified in the current environment; do not invent scheduling tools or deploy a new scheduler as part of a routine update.
+Use the original conversation or another destination explicitly selected by the user. Verify that the destination is associated with the task. If the destination or reliable scheduling cannot be verified, explain the limitation. Scheduling and message delivery require capabilities available in the current deployment. Keep scheduler deployment separate from ordinary updates.
 
-Keep only the monitor state needed to avoid duplicates: original task and latest attempt, verified destination, last successful report time/event, and whether the final report was sent. Reuse an existing binding. Do not replay missed messages after reconnecting; check the original task and send one current update. Reading or editing this skill does not create a monitor.
+Keep the original task and latest attempt, the verified destination, the last successful report time or event, and whether the final report was sent. Reuse the existing association. After reconnecting, query the original task and send one current update. Use the task interface for status and an existing scheduler for notifications.
 
-## Read facts without starting work
+## Read current status
 
-Use the original task's status and small, current checkpoints. Consult a bounded log tail only for missing context. Resolve task IDs through [Local tasks](local-tasks.md); never poll by starting or resuming an update, discovery, aggregation or full verification.
+Read the original task status and the latest relevant checkpoints. Consult a limited log tail if more context is needed. Use read-only queries for progress. [Find the original task](local-tasks.md#find-the-original-task)
 
-- A live process proves activity, not forward progress. Report an unchanged observation neutrally; silence in a long stage alone is not a failure.
-- Use confirmed counts from the same invocation; attempts are not successes. Do not add replayed receipts or infer readiness from file counts. Omit unavailable counts, percentages and finish estimates.
-- Distinguish scientific processing, publication and resource/site delivery. Check actual outcomes rather than equating a successful status query with task success.
-- Sum only compatible, nonoverlapping progress counts for the overall message. Review checkpoints remain independent for each reference group; never pool samples across species to claim a release.
+- Treat a live process as evidence of activity. If a long stage has produced no new logs, report the last verified stage and whether progress can be confirmed.
+- Use confirmed counts from the same invocation. Count successes separately from attempts and omit unknown counts, percentages, and completion times. Use the original invocation's counts only once when a receipt is replayed. Use evidence checks to determine readiness.
+- Check scientific processing, publication, and resource or website delivery separately. Use the task outcome to interpret a successful status query.
+- Combine counts only when they have the same basis and cover distinct work. Evaluate the review checkpoint independently for each reference group.
 
-Detailed count and receipt meanings remain in [Operations](operations.md#interpret-counts-and-outcomes); do not duplicate them in every message.
+Use the defined meanings of counts and receipts when interpreting a result. [Counts and outcomes](operations.md#interpret-counts-and-outcomes)
 
 ## Message format
 
-Use **3–4 short lines** in the user's language: current overall work, confirmed progress or lack of new information, and next step or needed user action. A short local query time may be included. Normal reports do not list each species. Name a species only when a verified problem affects it, explaining the impact and whether the rest can continue only when known.
+Write three to four short lines in the user's language. Give the overall activity, the latest verified progress, and the next step or required user action. Add the local query time when helpful. Name a species when a confirmed issue affects it. Describe the impact and whether other work can continue when the evidence supports it.
 
-Keep software/release versions, hashes, task/batch IDs, internal paths and raw stack traces in detailed records. Provide them when requested or needed for a concrete recovery action. Preserve task IDs, evidence and log references internally even when omitted from the brief.
+Keep software and release versions, checksums, task and batch IDs, internal paths, and stack traces in the detailed record. Provide them when requested or needed for a concrete recovery action. Retain task IDs and evidence and log references in those records.
 
-Examples below are illustrative, not live results; use each claim only when confirmed.
+Use these examples only when their details match the verified outcome.
 
-**Normal progress**
+**Progress confirmed**
 
-> 更新进行中，当前主要处理数据比对。  
-> 本轮已完成6个样本，正在继续处理后续样本。  
-> 目前无需你操作。  
+> The update is running and is mainly processing alignments.\
+> This run has completed six samples and is processing the next ones.\
+> No action is needed from you at this stage.
 
-**No confirmed change**
+**Progress unavailable**
 
-> 最近确认任务处于数据下载阶段。  
-> 最近15分钟没有可确认的新进展。  
-> 尚未收到完成或失败结果。  
+> The last confirmed stage was data download.\
+> There has been no verified progress in the past 15 minutes.\
+> The task has yet to report completion or failure.
 
-**Species-specific problem**
+**Species-specific issue**
 
-> 大豆有1个样本下载失败，已完成结果保留。  
-> 任务仍在处理其他样本。  
-> 暂不需要你操作。  
+> One soybean sample failed to download. Completed results are available.\
+> The task is still processing other samples.\
+> No action is needed from you at this stage.
 
-**Finished**
+**Execution finished**
 
-> 本轮处理已结束，完成8个样本。  
-> 新生成的先验已完成资源和网站交付。  
-> 本轮定时汇报已结束。  
+> This run finished and completed eight samples.\
+> The new prior was delivered to the resource and website targets.\
+> Periodic reports for this run have ended.
 
-If no release was generated, say so instead of using the delivery claim. An up_to_date delivery may refer to an existing release, not new work in this invocation. Waiting below a publication threshold is normal, not an alert. A completed invocation may still have deferred work; do not say all samples are finished unless verified. Ask for user action only when it is actually required.
+Report the publication and delivery outcomes from the receipt. An `up_to_date` outcome can refer to an existing release. Waiting for manual publication is normal. Deferred samples may remain after the execution ends, so report the completed scope from the receipt. If user action is needed, request the specific action.
 
-## Ending reports
+## End reporting
 
-Once the original execution is confirmed stopped/completed or cancelled, send one outcome-appropriate final message, stop its reporting trigger and retain the last report marker. Do not automatically launch another cycle for deferred work. An explicitly authorized resume may reactivate reporting for its new attempt; a frozen replay must not repeat an old completion notification.
+When the original execution stops, completes, or is cancelled, send one final report that reflects the actual outcome. Stop the reporting trigger and retain the last report marker. Handle deferred work through a later authorized execution. An authorized resume can reactivate reporting for its new attempt. A replay uses the notification record from the original attempt.
 
-If only reporting is cancelled, stop notifications without stopping the scientific task. If the user cancels the task or full verification, follow the verified [stop procedure](operations.md#stop-only-the-requested-execution), then stop its reports. Never restart cancelled work or label cancellation as success. Unknown execution state is not completion: report uncertainty and observe the same task without restarting it.
+If the user cancels only reporting, stop notifications and leave the scientific task running. When the user cancels the task or full verification, stop the identified execution and then end its reports. Report the cancellation and keep the execution halted. If the execution state is unknown, report that uncertainty and continue observing the original task. [Stop the requested execution](operations.md#stop-the-requested-execution)

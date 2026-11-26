@@ -83,23 +83,6 @@ evidence and provenance. The website's
 [interactive Methods page](https://plantvelocityproject.github.io/PlantIRprior/#methods)
 explains the workflow in more detail.
 
-### Build IR evidence tracks
-
-Run the exporter in a PlantVelo environment with pysam. This command uses
-the historical release inputs stored alongside the repository.
-
-```bash
-PYTHONPATH=plantvelo python scripts/export_ir_viewer.py \
-  --bam-root ../20260612PlantIRref --historical storage/evidence
-```
-
-The exporter targets the latest release for each species by default. It
-resumes from verified inputs and completed genes under
-`storage/ir-viewer-export/`. It adds each species to the viewer only after
-validating every event and writing a manifest with the input identities and
-per-gene checksums. The viewer reports counts from the BAM reanalysis and
-identifies events whose counts match the historical sample tables.
-
 ## Agent-assisted resource updates
 
 The IR agent turns an update request into a bounded workflow, monitors progress,

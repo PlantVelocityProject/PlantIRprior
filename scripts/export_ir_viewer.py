@@ -6,19 +6,21 @@ from collections import defaultdict
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from dataclasses import dataclass, field
 import csv
-import fcntl
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
+import shutil
 import sys
 from tempfile import TemporaryDirectory
 
 import pysam
 from plantvelo import irprior
 
-from discovery_io import atomic_write, digest
+from artifact_lifecycle import directory_lock
+from discovery_io import atomic_write, digest, sync_directory
+from website_release import refresh_asset_versions
 
 SPECIES = ('ath', 'gmx', 'osa', 'sly', 'zma')
 BAM_DIRECTORIES = {
@@ -305,11 +307,13 @@ def sample_signature(paths):
             for path in paths]
 
 
-def collect_sample(bam, gene, totals, expected):
+def collect_sample(bam, gene, totals, expected=None):
     # The counter fetches each intron with a 50 bp flank and deduplicates by name.
     intervals = [(target, max(0, target.start0 - 50), target.end0 + 50) for target in gene.targets]
     read_sets = {target.intron_uid: EventReads() for target in gene.targets}
-    for read in bam.fetch(gene.chrom, min(start for _, start, _ in intervals), max(end for _, _, end in intervals)):
+    start = min(start for _, start, _ in intervals)
+    end = max(end for _, _, end in intervals)
+    for read in bam.fetch(gene.chrom, start, end):
         if not irprior.pass_read_filter(read, PARAMETERS['min_mapq']):
             continue
         active = [target for target, start, end in intervals if irprior.read_reference_span_overlaps(read, start, end)]
@@ -319,8 +323,10 @@ def collect_sample(bam, gene, totals, expected):
         blocks = coalesce(evidence.blocks)
         evidence.blocks = blocks
         alignment = None
+        statuses = {target.intron_id: irprior.classify_read_for_intron(read, target, evidence=evidence, **CLASSIFY)
+                    for target in active}
         for target in active:
-            status = irprior.classify_read_for_intron(read, target, evidence=evidence, **CLASSIFY)
+            status = statuses[target.intron_id]
             if status not in ('retained', 'spliced'):
                 continue
             if alignment is None:
@@ -328,11 +334,12 @@ def collect_sample(bam, gene, totals, expected):
             if status == 'spliced':
                 category = 0
             else:
-                specific = irprior.retained_read_is_specific(read, target, gene.introns, evidence=evidence, **CLASSIFY)
+                specific = irprior.retained_read_is_specific(read, target, gene.introns, evidence=evidence,
+                                                            _statuses=statuses, **CLASSIFY)
                 category = 1 if specific else 2
             read_sets[target.intron_uid].record(read.query_name, category, alignment)
     for uid, reads in read_sets.items():
-        totals[uid].add_sample(reads, expected.get(uid))
+        totals[uid].add_sample(reads, expected.get(uid) if expected is not None else None)
 
 
 def build_group(genes, samples, historical, release, destination):
@@ -398,11 +405,6 @@ def prepare(args, release, stage):
                     pysam=pysam.__version__, top_patterns=TOP, coverage_bins=BINS,
                     samples=[dict(accession=sample, alignment_directory=bam.parent.parent.name,
                                   files=sample_signature((bam, index))) for sample, bam, index in samples])
-    work = stage / digest(json_bytes(identity))
-    out = work / 'genes'
-    out.mkdir(parents=True, exist_ok=True)
-    genes = read_genes(gtf, catalogue, work)
-    print(f'{release["species"]}: {len(genes):,} genes, {len(catalogue):,} events, {len(samples)} indexed BAMs', flush=True)
     historical = {}
     if args.historical:
         provenance = json.loads((args.website / release['files']['provenance']['path']).read_text())
@@ -416,10 +418,17 @@ def prepare(args, release, stage):
         verified = len(historical)
         print(f'{release["species"]}: verified {verified}/{len(samples)} historical sample TSV digests', flush=True)
     identity['historical_samples_verified'] = sorted(historical)
-    # Checkpoints with and without historical comparison carry distinct provenance.
-    if args.historical:
-        out = work / digest(json_bytes(identity['historical_samples_verified']))
-        out.mkdir(exist_ok=True)
+    mode = 'historical' if args.historical else 'bam-only'
+    work = stage / 'release-checkpoints' / key / mode
+    inputs = work / 'inputs.json'
+    if work.exists() and (not inputs.is_file() or inputs.read_bytes() != json_bytes(identity)):
+        shutil.rmtree(work)
+    out = work / 'genes'
+    out.mkdir(parents=True, exist_ok=True)
+    if not inputs.exists():
+        atomic_write(inputs, json_bytes(identity))
+    genes = read_genes(gtf, catalogue, work)
+    print(f'{release["species"]}: {len(genes):,} genes, {len(catalogue):,} events, {len(samples)} indexed BAMs', flush=True)
     return ReleasePlan(release, samples, genes, historical, identity, out)
 
 
@@ -434,10 +443,41 @@ def groups_for(plan, group_size):
     return groups + [remainder[i:i + group_size] for i in range(0, len(remainder), group_size)]
 
 
+def replace_release(stage, namespace):
+    previous = namespace.with_name(f'.{namespace.name}.previous')
+    if previous.exists():
+        if namespace.exists():
+            shutil.rmtree(previous)
+        else:
+            previous.rename(namespace)
+    if namespace.exists():
+        namespace.rename(previous)
+    try:
+        stage.rename(namespace)
+    except BaseException:
+        if previous.exists():
+            previous.rename(namespace)
+        raise
+    sync_directory(namespace.parent)
+    if previous.exists():
+        shutil.rmtree(previous)
+        sync_directory(namespace.parent)
+
+
 def install(plan, root):
+    namespace = root / plan.release['key']
+    namespace.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(prefix='.evidence-', dir=namespace.parent) as tmp:
+        stage = Path(tmp) / 'release'
+        stage.mkdir(mode=0o755)
+        receipt = write_release(plan, stage)
+        replace_release(stage, namespace)
+    print(f'{plan.release["species"]}: installed {receipt["genes"]:,} genes and {receipt["events"]:,} events, '
+          f'{receipt["bytes"] / 1_000_000:.1f} MB, {receipt["reconciled_events"]:,} events matched sample counts', flush=True)
+
+
+def write_release(plan, namespace):
     key = plan.release['key']
-    dataset = digest(json_bytes(plan.receipt))[:16]
-    namespace = root / key / dataset
     files = {}
     events = 0
     reconciled = 0
@@ -463,9 +503,7 @@ def install(plan, root):
         raise ValueError(f'Incomplete event coverage for {key}')
     receipt = dict(plan.receipt, genes=len(files), events=events, reconciled_events=reconciled, bytes=size, files=files)
     atomic_write(namespace / 'manifest.json', json_bytes(receipt), mode=0o644)
-    print(f'{plan.release["species"]}: installed {len(files):,} genes and {events:,} events, '
-          f'{size / 1_000_000:.1f} MB, {reconciled:,} events matched sample counts', flush=True)
-    return dataset
+    return receipt
 
 
 def load_index(path):
@@ -476,6 +514,10 @@ def load_index(path):
     if not script.startswith(prefix) or not script.endswith(';'):
         raise ValueError(f'Unrecognized evidence availability index: {path}')
     return json.loads(script[len(prefix):-1])
+
+
+def write_index(path, index):
+    atomic_write(path, b'window.PLANTIR_EVIDENCE = ' + json_bytes(index).rstrip() + b';\n', mode=0o644)
 
 
 def main():
@@ -492,10 +534,10 @@ def main():
     if args.workers < 1 or args.group_size < 1:
         parser.error('--workers and --group-size must be positive')
     args.checkpoints.mkdir(parents=True, exist_ok=True)
-    with (args.checkpoints / 'export.lock').open('a') as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    root = args.website / 'data/ir-evidence'
+    root.mkdir(parents=True, exist_ok=True)
+    with directory_lock(args.checkpoints), directory_lock(root):
         releases = json.loads((args.website / 'data/releases/index.json').read_text())
-        root = args.website / 'data/ir-evidence'
         index_path = root / 'index.js'
         index = load_index(index_path)
         for species in dict.fromkeys(args.species):
@@ -516,14 +558,15 @@ def main():
                     for future in as_completed(pending):
                         done += future.result()
                         print(f'{species}: {done:,}/{len(plan.genes):,} genes exported', flush=True)
-            dataset = install(plan, root)
-            index[release['key']] = {'dataset': dataset}
-            atomic_write(index_path, b'window.PLANTIR_EVIDENCE = ' + json_bytes(index).rstrip() + b';\n', mode=0o644)
+            install(plan, root)
+            index[release['key']] = {'complete': True}
+            write_index(index_path, index)
+            refresh_asset_versions(args.website)
     return 0
 
 
 if __name__ == '__main__':
     try:
         sys.exit(main())
-    except (ValueError, OSError) as error:
+    except (ValueError, OSError, RuntimeError) as error:
         sys.exit(str(error))

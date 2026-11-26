@@ -81,7 +81,7 @@ def refresh_asset_versions(website):
     html = website/'index.html'
     if not html.is_file(): return False
     original = html.read_text()
-    paths = ['app.js','releases.js','data/releases/index.js','assets/site.css',
+    paths = ['app.js','releases.js','data/releases/index.js','data/ir-evidence/index.js','assets/site.css',
              'assets/releases.css','assets/methods.css','assets/ui.css','assets/ui.js','assets/fonts/fonts.css','assets/logo.svg']
     pattern = re.compile(r'\b(src|href)="('+'|'.join(re.escape(p) for p in paths)+r')(?:\?[^"\r\n]*)?"')
     def version(match):
@@ -391,7 +391,8 @@ def validate_pending_index(candidate,old,website,release_dir,vector,cache):
         raise ValueError('website JSON index and snapshot manifest disagree')
 
 
-def sync_website(release_dir, website_dir, config, *, releases=None, verification_cache=None, audit=False):
+def sync_website(release_dir, website_dir, config, *, releases=None, verification_cache=None, audit=False,
+                 viewer_archive=None, references_dir=None):
     release_dir = Path(release_dir).resolve(); website = Path(website_dir).absolute()
     if website.is_symlink(): raise ValueError('symlinked website directory')
     config_identity = json_bytes(config)
@@ -510,6 +511,10 @@ def sync_website(release_dir, website_dir, config, *, releases=None, verificatio
         check_sources()
         if audit:
             return {'status': 'audited', 'snapshot_id': old['snapshot']['id'], 'records': len(records)}
+        if viewer_archive is not None:
+            from merge_ir_viewer import sync_viewers
+            sync_viewers(website, [records[key] for key in latest.values()],
+                         Path(viewer_archive), Path(references_dir), cache)
         species = species_metadata(website, latest, records)
         methods = method_metadata(website, records)
         if not changed and latest == old.get('latest') and 'manuscript' not in old and species == old.get('species') and methods == old.get('methods'):
@@ -541,12 +546,15 @@ def main():
     parser.add_argument('--release-dir',type=Path,default=PROJECT/'releases')
     parser.add_argument('--website-dir',type=Path,default=PROJECT/'website')
     parser.add_argument('--config',type=Path,default=PROJECT/'configs/prior_resources.json')
+    parser.add_argument('--viewer-archive',type=Path,default=PROJECT/'storage/ir-viewer-export')
+    parser.add_argument('--references-dir',type=Path,default=PROJECT/'storage/references')
     parser.add_argument('--audit', action='store_true', help='verify all registered releases and assets without writing')
     args = parser.parse_args()
     try:
-        result = sync_website(args.release_dir,args.website_dir,json.loads(args.config.read_text()),audit=args.audit)
+        result = sync_website(args.release_dir,args.website_dir,json.loads(args.config.read_text()),audit=args.audit,
+                              viewer_archive=args.viewer_archive,references_dir=args.references_dir)
         print(json.dumps(result)); return 0
-    except (ValueError,OSError,KeyError,TypeError) as error:
+    except (ValueError,OSError,KeyError,TypeError,RuntimeError,ImportError) as error:
         print(json.dumps({'status':'failed','error':str(error)})); return 1
 
 

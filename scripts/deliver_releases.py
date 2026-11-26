@@ -84,7 +84,9 @@ def run_job(state_db,job_id,targets=None,project_root=None):
                     if key=='website':
                         if plan['missing_website']:raise ContractError('MISSING_RELEASE','website is missing published releases: '+', '.join(plan['missing_website']))
                         value=sync_website(plan['release_dir'],plan['website_dir'],plan['config'],
-                            releases=plan['website_releases'],verification_cache=cache)
+                            releases=plan['website_releases'],verification_cache=cache,
+                            viewer_archive=Path(project_root or PROJECT)/'storage/ir-viewer-export',
+                            references_dir=plan['references_dir'])
                     else:
                         code=key.split('/')[1]
                         if code in plan['skipped_resources']:

@@ -52,6 +52,7 @@ def parser():
     p.add_argument('--force', action='store_true', help='replace managed legacy evidence and recompute native evidence')
     p.add_argument('--evidence-cache-db', type=Path, help='optional shared evidence validation cache')
     p.add_argument('--keep-bam', action='store_true', help='retain registered BAM/BAI after durable evidence publication')
+    p.add_argument('--ir-viewer-dir', type=Path, help='require a verified viewer archive in this directory before BAM cleanup')
     p.add_argument('--dry-run', action='store_true', help='read-only metadata plan; no BAM/tool/hash checks')
     p.add_argument('--json', action='store_true')
     return p
@@ -132,8 +133,8 @@ def result(job, status, error='', attempts=0):
     return value
 
 
-def scientific_check(executable, mode, request_path, log, job, args, control):
-    command = [executable, '-B', str(VALIDATOR), mode]
+def scientific_check(executable, mode, request_path, log, job, args, control, *, script=VALIDATOR):
+    command = [executable, '-B', str(script), mode]
     if request_path is not None:
         command.append(str(request_path))
     try:
@@ -159,13 +160,54 @@ def finish_evidence(job, args, control, status, attempts=0):
     target = child_path(args.alignment_dir, job.namespace / job.accession)
     try:
         row = task(args.alignment_state_db, 'alignment', target, job.accession, job.species)
+        if not row or row['status'] != 'complete':
+            raise ValueError('alignment is not durably complete')
         proof = evidence_proof(args.state_db, child_path(args.evidence_dir, job.namespace), job.accession, job.species)
         files = [entry for entry in row['files'] if entry['path'] in ('genome.sorted.bam', 'genome.sorted.bam.bai')]
-        outcome = prune(args.alignment_state_db, target, 'bam', row['fingerprint'], files, proof, control)
+        if args.ir_viewer_dir is None:
+            outcome = prune(args.alignment_state_db, target, 'bam', row['fingerprint'], files, proof, control)
+        else:
+            outcome = archive_and_prune(job, args, target, row['fingerprint'], files, proof, control)
         result_value['cleanup'] = [dict(outcome, stage='bam')]
     except (OSError, ValueError, RuntimeError, KeyError, TypeError, sqlite3.Error) as exc:
         result_value['cleanup'] = [{'stage': 'bam', 'status': 'failed', 'error': str(exc)}]
     return result_value
+
+
+def archive_and_prune(job, args, target, fingerprint, files, proof, control):
+    names = ('genome.sorted.bam', 'genome.sorted.bam.bai')
+    paths = [child_path(target, name) for name in names]
+    old = journal(args.alignment_state_db, target, 'bam')
+    if old and old['status'] == 'pruned' and not any(path.exists() for path in paths):
+        omitted = authorized_files(args.alignment_state_db, target, 'bam', fingerprint, control)
+        if set(omitted) == set(names):
+            return {'status': 'pruned', 'files': 0, 'bytes': 0}
+    evidence_name = job.accession + '.intron_prior.tsv'
+    report = json.loads(child_path(Path(proof['target']), evidence_name + '.run.json').read_text())
+    provenance = report['agent']['provenance']
+    input_hashes = {entry['path']: entry['sha256'] for entry in files}
+    if (set(input_hashes) != set(names) or provenance['alignment_fingerprint'] != fingerprint
+            or any(provenance['inputs'][name]['sha256'] != input_hashes[name] for name in names)):
+        raise ValueError('IR viewer inputs differ from the registered evidence alignment')
+    request = dict(output=str(args.ir_viewer_dir), namespace=job.namespace.as_posix(),
+                   accession=job.accession, paths=list(map(str, paths)), references=proof['references'],
+                   alignment_fingerprint=fingerprint, input_sha256=input_hashes,
+                   evidence_sha256=proof['files'][evidence_name],
+                   evidence_report_sha256=proof['files'][evidence_name + '.run.json'])
+    log = child_path(args.log_dir, job.namespace / (job.accession + '.log'))
+    log.parent.mkdir(parents=True, exist_ok=True)
+    args.ir_viewer_dir.mkdir(parents=True, exist_ok=True)
+    with directory_lock(args.ir_viewer_dir) as descriptor:
+        previous = control.extra_lock_fds
+        control.extra_lock_fds = (*previous, descriptor)
+        try:
+            recorded = scientific_check(args.plantvelo_python, 'archive', json.dumps(request),
+                                        log, job, args, control,
+                                        script=Path(__file__).with_name('archive_ir_viewer_sample.py'))
+            outcome = prune(args.alignment_state_db, target, 'bam', fingerprint, files, proof, control)
+            return dict(outcome, ir_viewer=recorded)
+        finally:
+            control.extra_lock_fds = previous
 
 
 def extract(job, args, parameters, state, control):
@@ -347,6 +389,8 @@ def display(args, results):
 def run(args):
     for name in ['samples', 'references_dir', 'alignment_dir', 'alignment_state_db', 'evidence_dir', 'state_db', 'log_dir', 'config']:
         setattr(args, name, getattr(args, name).expanduser().resolve())
+    if args.ir_viewer_dir is not None:
+        args.ir_viewer_dir = args.ir_viewer_dir.expanduser().resolve()
     parameters = effective_config(args)
     jobs = read_jobs(args, {'protocols': {name: {} for name in PROTOCOLS}})
     if args.dry_run:

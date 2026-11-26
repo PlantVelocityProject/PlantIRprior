@@ -1,63 +1,55 @@
 ---
 name: ir-prior-update
-description: Use when a user requests PlantIRagent IR prior previews or updates, long-read sample discovery, task progress, interruption recovery, or repair of evidence, aggregation, publication, and resource or website delivery failures.
+description: Use when a user requests PlantIRagent IR prior previews, long-read sample discovery, evidence updates, task status or recovery, formal publication, IR Viewer archiving, or resource and website delivery.
 metadata:
   hermes:
     tags: [plantiragent, ir-prior, bioinformatics, automation]
 ---
 
-# IR Prior Updates
+# PlantIRagent IR Prior Updates
 
-Use the existing task client, scientific entry points and receipts. Do not replace the workflow with model-generated processing scripts. [中文说明](references/zh/skill.md).
+[中文版](references/zh/skill.md)
 
-Project: `/home/Zhuxiangrong/workspace/PlantIRagent`. Species: `ath` Arabidopsis, `gmx` soybean, `osa` rice, `sly` tomato, `zma` maize.
-Hermes and the project share the local `Zhuxiangrong` UID. Verify `id -un`; for task-client calls also verify the `ping` owner. Use the local terminal, without SSH or account switching.
+Use the task client, scientific entry points, and receipts supplied by the PlantIRagent deployment. Set `IR_PROJECT` to the project root. Before calling the task interface, use `ping` to check that the reported `project` and `owner` match the deployment configuration. The official `run_*.sh` entry points use the project's designated SIF image. [Local task commands](references/local-tasks.md)
 
-## Choose the operation
+The species codes are `ath` (Arabidopsis), `gmx` (soybean), `osa` (rice), `sly` (tomato), and `zma` (maize).
 
-For client commands, IDs and result fields, read [Local tasks](references/local-tasks.md). For the selected maintenance or recovery mode, read only the relevant section of [Operations](references/operations.md).
+## Choose the entry point
 
-| Request | Entry point | Boundary |
+| Request | Entry point | Scope |
 | --- | --- | --- |
-| Offline preview | `agent_update.py plan` | Current catalog only; no remote discovery or scientific execution |
-| Online discovery preview | `run_discovery.sh --dry-run` | Network access and a saved review batch; no catalog application or reads download |
-| Background evidence update | `agent_update.py start` | Discovery and evidence accumulation; no publication or delivery |
-| Explicit publication | `agent_update.py start --publish-only` | Only after the user explicitly requests publication: aggregate existing evidence, validate, publish and deliver; zero sample attempts |
-| Progress | `agent_update.py status` | Query the original task using its recorded task-id, not batch-id; never launch work to check status |
-| Scientific recovery | `agent_update.py resume` | Original task and settings; another authorized execution budget |
-| Resource/website repair | `agent_update.py deliver` | Frozen published versions; no scientific computation or sample budget |
-| Stop an execution | [Stop instructions](references/operations.md#stop-only-the-requested-execution) | Verified original unit/process only; confirm exit and do not restart |
+| Offline preview | `agent_update.py plan` | Plan from the existing sample catalog |
+| Online discovery preview | `run_discovery.sh --dry-run` | Search remote archives and save a review batch. Applying the batch and downloading reads are separate steps. |
+| Background update | `agent_update.py start` | Discover samples and accumulate per-sample evidence |
+| Formal publication | `agent_update.py start --publish-only` | Aggregate, validate, publish, and deliver existing evidence with zero sample attempts |
+| Progress check | `agent_update.py status` | Read execution status and receipts using the original `task-id` |
+| Scientific task recovery | `agent_update.py resume` | Resume with the original scope and settings within the authorized budget |
+| Resource or website delivery repair | `agent_update.py deliver` | Reuse fixed published versions with zero sample attempts |
+| Stop a task | Follow the procedure for the original unit or process | Stop only the specified execution and report after confirming it has exited |
 
-Direct owner scripts cover standalone discovery, historical cycles and explicit maintenance. All `run_*.sh` commands use the pinned SIF; do not replace the image or bypass it with host scientific tools. Actual commands and absolute paths are in the references.
+Use the existing project scripts for standalone discovery, historical cycle recovery, and authorized maintenance. Check the original task's scope and status before choosing an operation. [Operations and recovery](references/operations.md)
 
-## Scope and execution rules
+## Sample scope and task recovery
 
-- Determine species and selectors from the request or verified metadata. `--project` filters discovery only. Project-only computation requires a **nonempty verified accession set** passed as `--accession`; an empty set must not fall back to all samples.
-- Keep updates serial. The default budget is 10 sample attempts per execution across the selected species; resume grants it again. Respect any cumulative user limit using actual prior attempts. API budgets are 1–10; direct `--max-samples 0` is unlimited. Discovery's default 100-run enrichment budget is separate.
-- Record the request/task ID, scientific batch ID, actual scope, budget and receipt. Lost replies and conversation timeouts do not prove termination. Query the original task; never create a fresh request ID to test whether work started. Unknown activity blocks concurrent work.
-- Use the bounded recovery rules in Operations. Delivery-only failure requires `deliver`, not scientific resume. Completed-cycle replay stays frozen; it does not process deferred samples or refresh delivery.
-- A registered filename or hash alone is not evidence readiness. Shared checks cover contents, the current scientific request and group admission. Preserve historical admission and unknown parameters. Incompatible, damaged or unfinished evidence needs an explained recovery/maintenance action, not implicit rebuilding.
+- Determine species and accession scope from the request or verified metadata. For project-scoped computation, obtain a verified, nonempty accession set and pass each accession with `--accession`. The `--project` option applies only to discovery.
+- Run updates serially. The default is 10 sample attempts per execution across the selected species. The task interface accepts 1–10 attempts. The direct update entry point accepts `--max-samples 0` for an unlimited run. Discovery enrichment has a separate budget of 100 runs by default. Before resuming, check actual attempts against the user's cumulative limit.
+- Record the `request-id`, `task-id`, scientific batch ID, scope, and receipts. If a reply is lost, query the original task. To resubmit the same request, reuse its ID and parameters. Resolve an unknown execution state before starting new work.
+- Determine evidence readiness through the shared checks for file contents, compatibility with the current scientific request, and admission of the full group. Use the original admission records for historical evidence and preserve unknown parameters. Completed tasks replay their frozen result. Later updates process deferred samples.
+- Use the registered scientific settings for ordinary updates. Database initialization, forced publication, sample withdrawal, and manual cleanup belong to separate maintenance operations. Run full `--verify-evidence` when the user explicitly requests it. Use status and receipts for routine queries.
 
-## Scientific boundaries
+## Scientific publication and website delivery
 
-Retrieve metadata from its original archive: SRR/NCBI, ERR/ENA, DRR/DDBJ, CRR/NGDC. Keep unreported fields unknown and ambiguous protocols pending. Verified FASTQ mirrors are allowed; use actual CRR RemotePaths rather than constructing URLs.
+Retrieve metadata from the original archive. SRR maps to NCBI, ERR to ENA, DRR to DDBJ, and CRR to NGDC. Keep unreported fields unknown and leave ambiguous protocols pending verification. Use verified FASTQ mirrors when appropriate and verified `RemotePaths` for CRR downloads.
 
-Publication is **manual only**. **50 new valid samples per species/reference/annotation group is a review checkpoint**, never an automatic publication trigger or a minimum for explicit publication. Count canonical accessions relative to the latest successful release; retries and recalculation are not new samples. Ordinary updates accumulate evidence and report waiting/checkpoint_reached without aggregating contributions, recovering pending releases, or delivering resources and the website. Require an explicit user publication instruction before `start --publish-only`; it skips discovery/download/alignment/extraction, attempts zero samples, and publishes the complete frozen compatible group. Do not combine publication with accession filters. Pending scientific releases require explicit publication recovery; existing published versions may use explicitly requested delivery repair.
+**Publish only when the user explicitly requests publication.** Flag each species, reference, and annotation group for review when it reaches 50 new valid samples. An explicit request can authorize publication below 50. Count canonical accessions relative to the latest successful release and retain their identity across retries and recalculations. Ordinary updates accumulate evidence and report `waiting` or `checkpoint_reached`. Use the corresponding entry points for formal aggregation, publication recovery, and website delivery.
 
-Ordinary updates do not change scientific settings, initialize the five existing databases, force publication, withdraw samples, or manually delete FASTQ/BAM, caches, releases or failure artifacts. These are separate maintenance operations. Runtime caches may be written even by a scientific preview.
+Use `start --publish-only` for explicit publication. Select the scope with `--species` and aggregate and validate the complete frozen group of compatible evidence. This uses zero sample attempts. Use the publication entry point to recover a pending scientific release. Check the PlantVelo resource and website outcomes separately in the receipt after scientific publication succeeds.
 
-Full `--verify-evidence` is an explicit, potentially slow check, not a routine status query. Respect a user's cancellation; record the check as cancelled, never as passed, and do not restart it.
+- **Sample archiving and cleanup.** The unified update verifies the per-sample IR Viewer archive before cleaning up its managed BAM and BAI. An archive failure reports `CLEANUP_FAILED` and retains the BAM and BAI. Resolve the issue in the receipt, then resume the original scientific task.
+- **Website merge and delivery repair.** Website delivery merges the per-sample archives for the formal release cohort, builds per-gene Viewer JSON, and then switches Browse. The page summary and SVG use the formal metrics from that release. Track structure, support, and coverage come from the archives. Browse keeps serving the previous release if the merge fails. Resolve the issue in the receipt, then retry website delivery under the original plan. [IR Viewer archiving and delivery](references/operations.md#ir-viewer-archiving-and-delivery)
 
-## Report from receipts
+## Progress reporting and troubleshooting
 
-For an authorized long-running task, report every **15 minutes**, even without visible change; immediately report completion, a new verified failure or a need for user action. Keep each message to **3–4 plain-language lines**. Summarize overall progress; name a species only for a relevant problem. Waiting for manual publication, including a reached checkpoint, is not a failure. Report a reached checkpoint as a request to review the accumulated evidence; do not publish from that report.
-
-Use verified current activity and receipts; omit unknown counts, percentages and finish estimates. Keep versions, hashes, internal IDs, paths and raw errors in detailed records, available when requested. Reporting never starts verification, computation or recovery. Send one final message and stop periodic reporting when the task ends or is cancelled.
-
-Before arranging periodic reports, read [Progress reports](references/progress-reports.md) for trigger requirements, examples and result interpretation. Skill instructions alone are not a timer: if reliable scheduling or a verified destination is unavailable, disclose that limitation rather than claim reporting is active.
-
-## Diagnose only as needed
-
-- Access or launch failure: [Permission checks](references/permission-audit.md). Preserve owner-only access; do not widen permissions or delete locks.
-- Download TLS/timeouts or host/container connectivity differences: [Container network](references/container-network.md). Verify the failing route before changing transport settings.
-- Detailed scientific or result semantics: follow the project-document links in Operations. Do not dump full tables, reads, credentials or process environments into the conversation.
+- Query the original task and report from verified execution state, receipts, and relevant log excerpts. If counts or completion estimates are unavailable, report the confirmed stage and outcome. Treat waiting for manual publication as a normal state.
+- For authorized long-running tasks, report at the requested interval or every 15 minutes by default. Report completion, confirmed failures, or required user action promptly. Stop periodic reporting when the execution ends. Verify scheduling and the destination before arranging reports. [Progress reports](references/progress-reports.md)
+- For launch or access failures, check the service identity, resolved paths, and permissions. For connection, TLS, or download timeout failures, compare the host and container request routes. Preserve locks, receipts, and partial downloads. Verify proxy and container settings against the deployment configuration. [Recovery options](references/operations.md#choose-a-recovery-action)

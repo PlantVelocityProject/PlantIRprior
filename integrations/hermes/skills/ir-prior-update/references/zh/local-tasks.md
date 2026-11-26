@@ -1,9 +1,9 @@
 # 本地任务
 
-使用本机现有客户端。身份与科学边界见中文主说明，不另造接口或套接字。
+使用本机现有客户端。先将 `IR_PROJECT` 设为实际项目根目录。身份和科学边界见主说明。 [中文版技能说明](skill.md)
 
 ```bash
-IR_CLIENT=/home/Zhuxiangrong/workspace/PlantIRagent/scripts/agent_update.py
+IR_CLIENT="$IR_PROJECT/scripts/agent_update.py"
 /usr/bin/python3 -B "$IR_CLIENT" ping
 /usr/bin/python3 -B "$IR_CLIENT" plan --species ath
 /usr/bin/python3 -B "$IR_CLIENT" start --species ath --max-samples 1 --request-id ath-example-001
@@ -13,9 +13,17 @@ IR_CLIENT=/home/Zhuxiangrong/workspace/PlantIRagent/scripts/agent_update.py
 
 上面是独立示例，不是依次执行的脚本。start/resume 需要已有授权范围和预算；提交前替换示例编号。task-id 等于初始 request-id，科学 batch-id 则标识更新周期。
 
+## 显式发布
+
+使用 `plan --publish-only` 预览发布范围。收到明确发布指令且 `ping` 返回的 `capabilities` 包含 `manual-publication-v1` 时，按参考组启动发布。发布使用完整的冻结兼容证据组，跳过逐样本处理，样本预算为 0。通过 `--species` 选择范围，省略 accession 筛选。提交前替换示例请求编号。
+
+```bash
+/usr/bin/python3 -B "$IR_CLIENT" start --species ath --publish-only --request-id ath-publication-001
+```
+
 ## 找到原任务
 
-只有科学 batch-id 时，先从 `/home/Zhuxiangrong/workspace/PlantIRagent/state/agent/tasks/records/` 的可信记录取得任务 id，再查询 status。batch-id 与 task-id 不可混用；不猜编号，也不启动工作来取得编号。按任务类型读取范围与 attempts：交付任务参数与科学任务不同。
+只有科学 `batch-id` 时，先在 `$IR_PROJECT/state/agent/tasks/records/` 的可信回执中找到对应的 `task-id`，再查询状态。按任务类型读取范围和尝试次数。
 
 ## 幂等和限制
 
