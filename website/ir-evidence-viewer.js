@@ -1,4 +1,3 @@
-const EVIDENCE_CLASSES = ['Spliced', 'Retention-specific', 'Other retained'];
 const TRACKS = [
   { label: 'Spliced', color: '#42688e', classes: [0] },
   { label: 'Retained', color: '#397453', classes: [1, 2] },
@@ -70,8 +69,7 @@ function drawTracks(data, event, view) {
   const coverageEnd = modelsEnd + 94;
   const tracks = TRACKS.map(({label, color, classes}) => ({
     label, color,
-    patterns: classes.flatMap(index => event.patterns[index].slice(0, 5)
-      .map(pattern => ({pattern, evidenceClass: EVIDENCE_CLASSES[index]}))),
+    patterns: classes.flatMap(index => event.patterns[index].slice(0, 5)),
   }));
   const height = tracks.reduce((bottom, {patterns}) => bottom + 40 + Math.max(patterns.length, 1) * ROW, coverageEnd);
   const chartInk = '#243329';
@@ -133,27 +131,18 @@ function drawTracks(data, event, view) {
     body.push(line(0, top, WIDTH, top, grid), rect(18, top + 12, 9, 9, color, 'rx="1.5"'),
       text(34, top + 21, label, `fill="${color}" font-weight="600" font-size="15"`));
     if (!patterns.length) body.push(text(34, top + 47, 'No supporting reads', `fill="${muted}"`));
-    patterns.forEach(({pattern, evidenceClass}, i) => {
+    patterns.forEach((pattern, i) => {
       const y = top + 47 + i * ROW;
       const geometry = intervals(pattern.junctions, origin).map(([a, b]) => x(b) > x(a) ? line(x(a), y, x(b), y, color, 'stroke-width="1.5"') : '')
         .concat(intervals(pattern.blocks, origin).map(([a, b]) => x(b) > x(a) ? rect(x(a), y - 5, x(b) - x(a), 10, color, 'rx="1"') : ''));
-      const isSpecific = evidenceClass === EVIDENCE_CLASSES[1];
-      const subtype = evidenceClass === label ? '' : `<g class="ir-pattern-subtype" aria-hidden="true">
-        ${rect(106, y - 10, 116, 20, isSpecific ? '#edbbc8' : '#eff6ee', isSpecific ? 'rx="4" stroke="#d55c7a"' : 'rx="4" stroke="#9ab6a0"')}
-        ${text(164, y + 4, evidenceClass, `text-anchor="middle" font-size="11"${isSpecific ? ' fill="#161213"' : ''}`)}
-      </g>`;
-      body.push(`<g class="ir-pattern" tabindex="0" role="group" aria-label="${escape(`${evidenceClass} pattern ${i + 1}`)}">
+      body.push(`<g class="ir-pattern" tabindex="0" role="group" aria-label="${label} pattern ${i + 1}">
         ${rect(4, y - 11, WIDTH - 8, 22, 'transparent', 'class="ir-row-focus" rx="3"')}
-        ${text(34, y + 4, `Pattern ${i + 1}`, `fill="${muted}"`)}${geometry.join('')}${subtype}
+        ${text(34, y + 4, `Pattern ${i + 1}`, `fill="${muted}"`)}${geometry.join('')}
       </g>`);
     });
     top += 40 + Math.max(patterns.length, 1) * ROW;
   }
-  const subtypeStyle = `<style>
-    .ir-pattern-subtype { visibility: hidden; pointer-events: none; }
-    .ir-pattern:hover .ir-pattern-subtype, .ir-pattern:focus .ir-pattern-subtype { visibility: visible; }
-  </style>`;
-  return {height, body: `${subtypeStyle}<g fill="${chartInk}" font-size="13" font-family="Geist, Arial, sans-serif">${body.join('')}</g>`};
+  return {height, body: `<g fill="${chartInk}" font-size="13" font-family="Geist, Arial, sans-serif">${body.join('')}</g>`};
 }
 
 function initialView(data, event) {
@@ -210,7 +199,7 @@ function renderViewer(host, data, params, release, event, metrics) {
       <dl class="ir-metrics" id="ir-metrics"></dl>
     </div>
     <section class="ir-panel" aria-labelledby="ir-tracks-title">
-      <div class="ir-toolbar"><div><h2 id="ir-tracks-title">BAM read tracks</h2><p>Up to five structures per retained subtype. Hover, focus, or tap a retained row to see its subtype.</p></div>
+      <div class="ir-toolbar"><div><h2 id="ir-tracks-title">BAM read tracks</h2><p>Representative spliced and retained read patterns.</p></div>
         <div class="ir-zoom" role="group" aria-label="Zoom controls"><button type="button" data-zoom="out" aria-label="Zoom out">−</button><button type="button" data-zoom="in" aria-label="Zoom in">+</button><button type="button" data-zoom="reset">Reset</button></div></div>
       <div class="ir-region"><p id="ir-region" aria-live="polite"></p><span><i aria-hidden="true"></i>Selected IR interval</span></div>
       <div id="ir-plot" class="ir-plot" tabindex="0" role="region" aria-label="Genomic evidence tracks" aria-describedby="ir-keyboard"></div>

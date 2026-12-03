@@ -317,7 +317,7 @@ async function route() {
     host.innerHTML = '<h1 id="ir-viewer-title">IR evidence viewer</h1><p role="status">Loading read evidence…</p>';
     const isCurrent = () => state.routeToken===token;
     try {
-      const {openEvidence} = await import('./ir-evidence-viewer.js?v=71a05ced048c');
+      const {openEvidence} = await import('./ir-evidence-viewer.js?v=338da42613a5');
       if (isCurrent()) await openEvidence(host,params,isCurrent,loadStudyData);
     } catch {
       if (isCurrent()) host.innerHTML = '<h1 id="ir-viewer-title">IR evidence viewer</h1><p role="alert">Read evidence could not be loaded.</p><a class="quiet-link" href="#catalogue">Return to Browse</a> <button type="button" class="table-action" data-retry>Retry</button>';
