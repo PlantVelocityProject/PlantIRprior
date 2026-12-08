@@ -1,9 +1,9 @@
-// Hotspots measured from the revised progress.pdf. Artwork groups live in assets/methods/overview.svg.
+// Hotspots measured from Fig1 panel A. Artwork groups live in assets/methods/overview.svg.
 export type FigureModule = {
  id:string; title:string; description:string; bounds:number[]
 }
 
-export const figureViewport={"x":39,"y":23,"width":540,"height":379}
+export const figureViewport={"x":31,"y":16,"width":554,"height":392}
 
 export const figureModules:FigureModule[] = [
  {
@@ -84,24 +84,13 @@ export const figureModules:FigureModule[] = [
   ]
  },
  {
-  "id": "conflict",
-  "title": "Conflicting evidence",
-  "description": "Incompatible retained and spliced signals are excluded from IR counts.",
-  "bounds": [
-   350.6,
-   227.8,
-   104.6,
-   57.4
-  ]
- },
- {
   "id": "uninformative",
   "title": "Uninformative evidence",
   "description": "Insufficient read evidence for a retained or spliced assignment.",
   "bounds": [
-   463,
-   227.6,
-   104.5,
+   351,
+   227.5,
+   216.5,
    57.6
   ]
  },
